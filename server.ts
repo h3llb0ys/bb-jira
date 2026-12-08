@@ -1,6 +1,6 @@
 import { defineRpcContract, defineCli, cliCommand, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { JiraClient, JiraHttpError, attachmentIdSchema, boardSchema, columnSchema, quickFilterSchema, detailSchema, issuePageSchema, keySchema, pageSchema, parseBoardIds, normalizeBaseUrl, issueContext, commentBodySchema, commentSchema, transitionIdSchema, transitionResultSchema, transitionSchema, assignResultSchema, workflowStatusSchema, type JiraSettings } from "./jira";
+import { JiraClient, JiraHttpError, attachmentIdSchema, boardSchema, columnSchema, quickFilterSchema, detailSchema, issuePageSchema, keySchema, pageSchema, parseBoardIds, normalizeBaseUrl, issueContext, commentBodySchema, commentSchema, transitionIdSchema, transitionResultSchema, transitionSchema, assignResultSchema, workflowStatusSchema, projectKeySchema, projectSchema, type JiraSettings } from "./jira";
 import { groupings, type Grouping } from "./lib/view-state";
 
 const boardInput = pageSchema.extend({ boardId: z.number().int().positive(), jql: z.string().max(4000).default("") });
@@ -15,6 +15,8 @@ export const rpcContract = defineRpcContract({
   issues: { input: boardInput, output: issuePageSchema },
   issue: { input: z.object({ key: keySchema }), output: detailSchema },
   workflow_statuses: { input: z.null(), output: z.array(workflowStatusSchema) },
+  projects: { input: z.null(), output: z.array(projectSchema) },
+  project_workflow_statuses: { input: z.object({ projectKey: projectKeySchema }), output: z.array(workflowStatusSchema) },
   add_comment: { input: z.object({ key: keySchema, body: commentBodySchema }), output: commentSchema },
   transitions: { input: z.object({ key: keySchema }), output: z.array(transitionSchema) },
   transition: { input: z.object({ key: keySchema, transitionId: transitionIdSchema, comment: commentBodySchema.optional() }), output: transitionResultSchema },
@@ -58,6 +60,8 @@ export default async function plugin(bb: BbPluginApi) {
     issues: async ({ boardId, jql, startAt }) => (await client()).issues(boardId, jql, startAt),
     issue: async ({ key }) => (await client()).detail(key),
     workflow_statuses: async () => (await client()).workflowStatuses(),
+    projects: async () => (await client()).projects(),
+    project_workflow_statuses: async ({ projectKey }) => (await client()).projectWorkflowStatuses(projectKey),
     add_comment: async ({ key, body }) => (await client()).addComment(key, body),
     transitions: async ({ key }) => (await client()).transitions(key),
     transition: async ({ key, transitionId, comment }) => (await client()).transition(key, transitionId, comment),

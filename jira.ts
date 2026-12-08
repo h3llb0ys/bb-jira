@@ -10,6 +10,15 @@ export const workflowStatusSchema = z.object({
   name: z.string().min(1),
   category: z.string().optional(),
 });
+export const projectKeySchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,99}$/);
+export const projectSchema = z.object({ key: projectKeySchema, name: z.string() });
+const jiraWorkflowStatuses = z.array(z.object({
+  id: z.union([z.string().min(1), z.number().int()]).transform(String),
+  name: z.string().min(1),
+  statusCategory: z.object({ key: z.string().optional() }).nullish(),
+}).transform(({ id, name, statusCategory }) => ({
+  id, name, ...(statusCategory?.key ? { category: statusCategory.key } : {}),
+})));
 export type Issue = z.infer<typeof issueSchema>;
 export const columnSchema = z.object({ name: z.string(), statusIds: z.array(z.string()) });
 export const quickFilterSchema = z.object({ id: z.string().min(1), name: z.string(), jql: z.string(), description: z.string() });
@@ -193,14 +202,41 @@ export class JiraClient {
     return this.get(`/rest/api/${this.version()}/myself`, {}, signal);
   }
   async workflowStatuses(signal?: AbortSignal) {
-    const data = await this.get(`/rest/api/${this.version()}/status`, {}, signal);
-    return z.array(z.object({
-      id: z.union([z.string().min(1), z.number().int()]).transform(String),
-      name: z.string().min(1),
-      statusCategory: z.object({ key: z.string().optional() }).nullish(),
-    }).transform(({ id, name, statusCategory }) => ({
-      id, name, ...(statusCategory?.key ? { category: statusCategory.key } : {}),
-    }))).parse(data);
+    return jiraWorkflowStatuses.parse(await this.get(`/rest/api/${this.version()}/status`, {}, signal));
+  }
+
+  async projects(signal?: AbortSignal) {
+    if (this.settings.authMode !== "cloud") {
+      return z.array(projectSchema).parse(await this.get("/rest/api/2/project", {}, signal));
+    }
+    const projects: z.infer<typeof projectSchema>[] = [];
+    const pageSchema = z.object({
+      values: z.array(projectSchema), isLast: z.boolean().optional(), total: z.number().optional(),
+    });
+    for (let startAt = 0; ; ) {
+      const page = pageSchema.parse(await this.get("/rest/api/3/project/search", { startAt, maxResults: 50 }, signal));
+      projects.push(...page.values);
+      startAt += page.values.length;
+      if (!page.values.length || page.isLast || (page.total !== undefined && startAt >= page.total)) return projects;
+    }
+  }
+
+  async projectWorkflowStatuses(projectKey: string, signal?: AbortSignal) {
+    const key = projectKeySchema.parse(projectKey);
+    const issueTypes = z.array(z.object({ statuses: jiraWorkflowStatuses }))
+      .parse(await this.get(`/rest/api/${this.version()}/project/${key}/statuses`, {}, signal));
+    const statuses = new Map<string, z.infer<typeof workflowStatusSchema>>();
+    for (const status of issueTypes.flatMap(type => type.statuses)) {
+      if (status.category || !statuses.has(status.id)) statuses.set(status.id, status);
+    }
+    if ([...statuses.values()].some(status => !status.category)) {
+      const catalog = await this.workflowStatuses(signal).catch(() => []);
+      for (const { id, category } of catalog) {
+        const status = statuses.get(id);
+        if (status && !status.category && category) status.category = category;
+      }
+    }
+    return [...statuses.values()];
   }
 
   async boards(startAt = 0, signal?: AbortSignal) {
