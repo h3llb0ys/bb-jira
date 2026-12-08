@@ -104,6 +104,43 @@ test("board issue pagination and multi-status column mapping", async () => {
   const page = await c.issues(9, "assignee = currentUser()", 50);
   assert.equal(page.next, 51); assert.equal(page.total, 102);
 });
+
+test("project status catalog uses the project workflow and fills missing category by status ID", async () => {
+  const paths: string[] = [];
+  const c = new JiraClient(settings, fake(url => {
+    paths.push(url.pathname);
+    if (url.pathname.endsWith("/project")) return [{ key: "APP", name: "Application" }];
+    if (url.pathname.endsWith("/APP/statuses")) return [
+      { statuses: [{ id: "3", name: "Testing" }, { id: "4", name: "Ready" }] },
+      { statuses: [{ id: "3", name: "Testing", statusCategory: { key: "indeterminate" } }] },
+    ];
+    return [
+      { id: "4", name: "Ready", statusCategory: { key: "done" } },
+      { id: "5", name: "Unrelated", statusCategory: { key: "done" } },
+    ];
+  }));
+  assert.deepEqual(await c.projects(), [{ key: "APP", name: "Application" }]);
+  assert.deepEqual(await c.projectWorkflowStatuses("APP"), [
+    { id: "3", name: "Testing", category: "indeterminate" },
+    { id: "4", name: "Ready", category: "done" },
+  ]);
+  await assert.rejects(c.projectWorkflowStatuses("../project"));
+  assert.deepEqual(paths, ["/jira/rest/api/2/project", "/jira/rest/api/2/project/APP/statuses", "/jira/rest/api/2/status"]);
+});
+
+test("Cloud projects follow Jira pagination", async () => {
+  const offsets: string[] = [];
+  const c = new JiraClient({ ...settings, authMode: "cloud", email: "user@example.test" }, fake(url => {
+    assert.equal(url.pathname, "/jira/rest/api/3/project/search");
+    const offset = url.searchParams.get("startAt")!;
+    offsets.push(offset);
+    return offset === "0"
+      ? { values: [{ key: "APP", name: "Application" }], total: 2 }
+      : { values: [{ key: "WEB", name: "Website" }], total: 2 };
+  }));
+  assert.deepEqual(await c.projects(), [{ key: "APP", name: "Application" }, { key: "WEB", name: "Website" }]);
+  assert.deepEqual(offsets, ["0", "1"]);
+});
 test("invalid configuration and keys cannot inject paths or credentials", () => {
   for (const url of ["http://example.test", "https://user:pass@example.test", "https://example.test?token=x", "https://example.test/#x"]) assert.throws(() => normalizeBaseUrl(url));
   for (const ids of ["1,../../x", "0", "-2", "1.2", "1e3"]) assert.throws(() => parseBoardIds(ids));
