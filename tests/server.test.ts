@@ -3,6 +3,37 @@ import assert from "node:assert/strict";
 import { createFakePluginHost, experimental_scanPublicSdkOnly } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server";
 
+test("workflow status catalog uses the authenticated Jira API for the configured deployment", async () => {
+  const original = globalThis.fetch;
+  const requests: Array<{ path: string; auth: string | null }> = [];
+  globalThis.fetch = (async (input, init) => {
+    requests.push({ path: new URL(String(input)).pathname, auth: new Headers(init?.headers).get("Authorization") });
+    return Response.json([
+      { id: "42", name: "Awaiting product", statusCategory: { key: "indeterminate" } },
+      { id: 43, name: "Shipped" },
+    ]);
+  }) as typeof fetch;
+  try {
+    for (const authMode of ["pat", "cloud"]) {
+      const { bb, harness } = createFakePluginHost({
+        pluginId: "jira-boards",
+        settings: { authMode, baseUrl: "https://jira.example.test/jira", pat: "fixture-token", email: "fixture@example.test" },
+      });
+      try {
+        await plugin(bb);
+        assert.deepEqual(await harness.behavior.callRpc("workflow_statuses", null), [
+          { id: "42", name: "Awaiting product", category: "indeterminate" },
+          { id: "43", name: "Shipped" },
+        ]);
+      } finally { await harness.lifecycle.dispose(); }
+    }
+    assert.deepEqual(requests, [
+      { path: "/jira/rest/api/2/status", auth: "Bearer fixture-token" },
+      { path: "/jira/rest/api/3/status", auth: `Basic ${Buffer.from("fixture@example.test:fixture-token").toString("base64")}` },
+    ]);
+  } finally { globalThis.fetch = original; }
+});
+
 test("backend surfaces validate inputs, use fresh secrets and resolve issue mentions", async () => {
   const original = globalThis.fetch;
   const auth: string[] = [];

@@ -5,6 +5,11 @@ export const keySchema = z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]*
 export const pageSchema = z.object({ startAt: z.number().int().min(0).max(1_000_000).default(0) });
 export const boardSchema = z.object({ id: z.number(), name: z.string(), type: z.string().default("unknown") });
 export const issueSchema = z.object({ key: z.string(), summary: z.string(), status: z.string(), statusId: z.string(), assignee: z.string(), assigneeId: z.string().optional(), priority: z.string(), priorityId: z.string().optional(), type: z.string(), url: z.string(), parentKey: z.string().optional(), parentSummary: z.string().optional() });
+export const workflowStatusSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  category: z.string().optional(),
+});
 export type Issue = z.infer<typeof issueSchema>;
 export const columnSchema = z.object({ name: z.string(), statusIds: z.array(z.string()) });
 export const quickFilterSchema = z.object({ id: z.string().min(1), name: z.string(), jql: z.string(), description: z.string() });
@@ -187,6 +192,17 @@ export class JiraClient {
   async myself(signal?: AbortSignal) {
     return this.get(`/rest/api/${this.version()}/myself`, {}, signal);
   }
+  async workflowStatuses(signal?: AbortSignal) {
+    const data = await this.get(`/rest/api/${this.version()}/status`, {}, signal);
+    return z.array(z.object({
+      id: z.union([z.string().min(1), z.number().int()]).transform(String),
+      name: z.string().min(1),
+      statusCategory: z.object({ key: z.string().optional() }).nullish(),
+    }).transform(({ id, name, statusCategory }) => ({
+      id, name, ...(statusCategory?.key ? { category: statusCategory.key } : {}),
+    }))).parse(data);
+  }
+
   async boards(startAt = 0, signal?: AbortSignal) {
     const ids = parseBoardIds(this.settings.boardIds);
     if (ids.length) return { boards: await Promise.all(ids.map(id => this.get(`/rest/agile/1.0/board/${id}`, {}, signal).then(b => boardSchema.parse(b)))), next: null };
